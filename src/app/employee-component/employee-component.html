@@ -1,0 +1,69 @@
+<p>employee-component works!</p>
+
+ <h1>Company Employee Management</h1>
+
+<h2>Employee List</h2>
+
+<div *ngIf="employees.length > 0; else noEmployees">
+
+  <div *ngFor="let emp of employees">
+
+    <p>Id: {{ emp.id }}</p>
+
+    <p>Name: {{ emp.name }}</p>
+
+    <p>Email: {{ emp.email }}</p>
+
+    <p>Department: {{ emp.department }}</p>
+
+    <hr>
+
+  </div>
+
+</div>
+
+<ng-template #noEmployees>
+  <p>No employees found.</p>
+</ng-template>
+
+<p *ngIf="errorMessage">{{ errorMessage }}</p>
+
+
+<br>
+
+
+
+<h1>Company Employee Management</h1>
+
+<h2>Employee List</h2>
+
+<table border="1" cellpadding="10" cellspacing="0"
+       style="width: 100%; border-collapse: collapse;">
+
+  <thead>
+    <tr>
+      <th>Employee ID</th>
+      <th>Name</th>
+      <th>Email</th>
+      <th>Department</th>
+    </tr>
+  </thead>
+
+  <tbody>
+    <tr *ngFor="let emp of employees">
+      <td>{{ emp.id }}</td>
+      <td>{{ emp.name }}</td>
+      <td>{{ emp.email }}</td>
+      <td>{{ emp.department }}</td>
+    </tr>
+  </tbody>
+
+</table>
+
+<p *ngIf="employees.length === 0">
+  No employees found.
+</p>
+
+<p *ngIf="errorMessage" style="color: red">
+  {{ errorMessage }}
+</p>
