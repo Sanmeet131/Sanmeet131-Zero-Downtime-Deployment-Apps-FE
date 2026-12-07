@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { Employee } from '../models/employee';
+import { environment } from '../../environments/environment';
 
 @Injectable({
   providedIn: 'root'
@@ -11,8 +12,10 @@ export class EmployeeService {
 
   private http = inject(HttpClient);
 
-  private apiUrl = 'https://localhost:44385/api/employees';
+  //private apiUrl = 'https://localhost:44385/api/employees';
 
+   private apiUrl = `${environment.apiUrl}/employees`;
+   
   // Get all employees
   getEmployees(): Observable<Employee[]> {
     return this.http.get<Employee[]>(this.apiUrl);
