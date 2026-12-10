@@ -1,5 +1,5 @@
 
-name: Deploy Angular to Azure Staging
+name: Frontend - Angular 22 CI/CD
 
 on:
   push:
@@ -11,43 +11,55 @@ permissions:
   contents: read
   id-token: write
 
-env:
-  AZURE_WEBAPP_NAME: mycompany-angular
-  AZURE_SLOT_NAME: staging
-  NODE_VERSION: '22'
+concurrency:
+  group: frontend-production-deployment
+  cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+
+  # STEP 1: BUILD ANGULAR APPLICATION
+  build:
+    name: Build Angular Application
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout source code
-      - name: Checkout code
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      # 2. Setup Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: '22'
           cache: npm
 
-      # 3. Install dependencies
-      - name: Install dependencies
+      - name: Install Dependencies
         run: npm ci
 
-      # 4. Build Angular application
-      - name: Build Angular
+      - name: Build Angular Application
         run: npm run build -- --configuration production
 
-      # 5. Verify build output
-      - name: Verify Angular build
-        run: |
-          echo "Checking Angular build output..."
-          ls -la dist/
-          test -d dist/YOUR_ANGULAR_PROJECT/browser
+      # Change this path according to angular.json
+      - name: Upload Angular Build
+        uses: actions/upload-artifact@v4
+        with:
+          name: angular-build
+          path: dist/YOUR_PROJECT_NAME/browser
 
-      # 6. Azure authentication using OIDC
+  # STEP 2: DEPLOY TO STAGING
+  deploy-staging:
+    name: Deploy Frontend to Staging
+    needs: build
+    runs-on: ubuntu-latest
+
+    environment: staging
+
+    steps:
+      - name: Download Angular Build
+        uses: actions/download-artifact@v4
+        with:
+          name: angular-build
+          path: ./publish
+
       - name: Azure Login
         uses: azure/login@v2
         with:
@@ -55,10 +67,49 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # 7. Deploy Angular to Azure staging
-      - name: Deploy to Azure Staging
+      - name: Deploy to Azure Staging Slot
         uses: azure/webapps-deploy@v3
         with:
-          app-name: ${{ env.AZURE_WEBAPP_NAME }}
-          slot-name: ${{ env.AZURE_SLOT_NAME }}
-          package: ./dist/YOUR_ANGULAR_PROJECT/browser
+          app-name: ${{ secrets.AZURE_WEBAPP_NAME }}
+          slot-name: staging
+          package: ./publish
+
+      - name: Verify Frontend Staging
+        run: |
+          curl --fail --silent --show-error \
+            --retry 12 \
+            --retry-delay 10 \
+            --retry-all-errors \
+            https://${{ secrets.AZURE_WEBAPP_NAME }}-staging.azurewebsites.net/
+
+  # STEP 3: SWAP STAGING WITH PRODUCTION
+  deploy-production:
+    name: Promote Frontend to Production
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+
+    environment: production
+
+    steps:
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Swap Staging to Production
+        run: |
+          az webapp deployment slot swap \
+            --resource-group "${{ secrets.AZURE_RESOURCE_GROUP }}" \
+            --name "${{ secrets.AZURE_WEBAPP_NAME }}" \
+            --slot staging \
+            --target-slot production
+
+      - name: Verify Production Frontend
+        run: |
+          curl --fail --silent --show-error \
+            --retry 12 \
+            --retry-delay 10 \
+            --retry-all-errors \
+            https://${{ secrets.AZURE_WEBAPP_NAME }}.azurewebsites.net/
