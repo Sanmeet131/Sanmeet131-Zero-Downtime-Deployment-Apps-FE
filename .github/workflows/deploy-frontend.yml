@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
 
-  # STEP 1: BUILD ANGULAR APPLICATION
+  # STEP 1: BUILD ANGULAR
   build:
     name: Build Angular Application
     runs-on: ubuntu-latest
@@ -35,15 +35,45 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Build Angular Application
+      - name: Build Angular
         run: npm run build -- --configuration production
 
-      # Change this path according to angular.json
-      - name: Upload Angular Build
+      # Find actual Angular index.html location
+      - name: Locate Angular Build Output
+        id: locate
+        shell: bash
+        run: |
+          echo "Checking Angular build output..."
+
+          if [ ! -d "dist" ]; then
+            echo "ERROR: dist directory not found"
+            exit 1
+          fi
+
+          find dist -maxdepth 5 -name index.html -type f
+
+          INDEX_FILE=$(find dist -maxdepth 5 \
+            -name index.html -type f | head -n 1)
+
+          if [ -z "$INDEX_FILE" ]; then
+            echo "ERROR: Angular index.html not found"
+            exit 1
+          fi
+
+          OUTPUT_DIR=$(dirname "$INDEX_FILE")
+
+          echo "Angular output directory: $OUTPUT_DIR"
+
+          echo "output_dir=$OUTPUT_DIR" >> "$GITHUB_OUTPUT"
+
+      # Upload actual Angular output
+      - name: Upload Angular Artifact
         uses: actions/upload-artifact@v4
         with:
           name: angular-build
-          path: dist/YOUR_PROJECT_NAME/browser
+          path: ${{ steps.locate.outputs.output_dir }}
+          if-no-files-found: error
+          retention-days: 1
 
   # STEP 2: DEPLOY TO STAGING
   deploy-staging:
@@ -51,14 +81,21 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
 
-    environment: staging
-
     steps:
-      - name: Download Angular Build
+      - name: Download Angular Artifact
         uses: actions/download-artifact@v4
         with:
           name: angular-build
           path: ./publish
+
+      - name: Verify Downloaded Files
+        run: |
+          ls -la ./publish
+
+          if [ ! -f "./publish/index.html" ]; then
+            echo "ERROR: index.html missing from deployment package"
+            exit 1
+          fi
 
       - name: Azure Login
         uses: azure/login@v2
@@ -67,14 +104,14 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy to Azure Staging Slot
+      - name: Deploy to Staging
         uses: azure/webapps-deploy@v3
         with:
           app-name: ${{ secrets.AZURE_WEBAPP_NAME }}
           slot-name: staging
           package: ./publish
 
-      - name: Verify Frontend Staging
+      - name: Verify Staging
         run: |
           curl --fail --silent --show-error \
             --retry 12 \
@@ -82,13 +119,11 @@ jobs:
             --retry-all-errors \
             https://${{ secrets.AZURE_WEBAPP_NAME }}-staging.azurewebsites.net/
 
-  # STEP 3: SWAP STAGING WITH PRODUCTION
+  # STEP 3: PROMOTE TO PRODUCTION
   deploy-production:
     name: Promote Frontend to Production
     needs: deploy-staging
     runs-on: ubuntu-latest
-
-    environment: production
 
     steps:
       - name: Azure Login
@@ -106,7 +141,7 @@ jobs:
             --slot staging \
             --target-slot production
 
-      - name: Verify Production Frontend
+      - name: Verify Production
         run: |
           curl --fail --silent --show-error \
             --retry 12 \
