@@ -1,0 +1,124 @@
+
+name: Deploy Angular 22 to Azure App Service
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: frontend-production-deployment
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22.22.3'
+  SLOT_NAME: staging
+
+jobs:
+  deploy:
+    name: Build and Deploy Angular
+    runs-on: ubuntu-latest
+
+    steps:
+
+      # 1. Checkout source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Setup Node.js
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      # 3. Install dependencies
+      - name: Install dependencies
+        run: npm ci
+
+      # 4. Build Angular production application
+      - name: Build Angular
+        run: npm run build -- --configuration production
+
+      # 5. Verify build output
+      - name: Verify Angular build
+        run: |
+          if [ ! -f "dist/YOUR_ANGULAR_PROJECT/browser/index.html" ]; then
+            echo "Angular build output not found."
+            exit 1
+          fi
+
+      # 6. Azure Login using OIDC
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # 7. Deploy Angular to staging
+      - name: Deploy Angular to staging
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ secrets.AZURE_WEBAPP_NAME }}
+          slot-name: ${{ env.SLOT_NAME }}
+          package: dist/YOUR_ANGULAR_PROJECT/browser
+
+      # 8. Validate staging frontend
+      - name: Staging health check
+        run: |
+          STAGING_URL="https://${{ secrets.AZURE_WEBAPP_NAME }}-staging.azurewebsites.net"
+
+          echo "Checking Angular staging..."
+
+          curl --fail --silent --show-error \
+            --retry 10 \
+            --retry-delay 6 \
+            --retry-all-errors \
+            --max-time 30 \
+            "$STAGING_URL/"
+
+      # 9. Swap staging with production
+      - name: Swap staging to production
+        id: swap
+        run: |
+          az webapp deployment slot swap \
+            --resource-group "${{ secrets.AZURE_RESOURCE_GROUP }}" \
+            --name "${{ secrets.AZURE_WEBAPP_NAME }}" \
+            --slot "${{ env.SLOT_NAME }}" \
+            --target-slot production
+
+      # 10. Validate production frontend
+      - name: Production health check
+        id: production_check
+        run: |
+          PRODUCTION_URL="https://${{ secrets.AZURE_WEBAPP_NAME }}.azurewebsites.net"
+
+          echo "Checking Angular production..."
+
+          curl --fail --silent --show-error \
+            --retry 5 \
+            --retry-delay 5 \
+            --retry-all-errors \
+            --max-time 30 \
+            "$PRODUCTION_URL/"
+
+      # 11. Rollback if production validation fails
+      - name: Rollback Angular deployment
+        if: failure() && steps.swap.outcome == 'success'
+        run: |
+          echo "Production validation failed."
+          echo "Rolling back Angular deployment..."
+
+          az webapp deployment slot swap \
+            --resource-group "${{ secrets.AZURE_RESOURCE_GROUP }}" \
+            --name "${{ secrets.AZURE_WEBAPP_NAME }}" \
+            --slot "${{ env.SLOT_NAME }}" \
+            --target-slot production
+
+          echo "Rollback completed."
