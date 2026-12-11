@@ -8,6 +8,7 @@ on:
     paths:
       - 'Frontend/CompanyAPIFrontend/CompanyAPIFrontendProject/**'
       - '.github/workflows/frontend-deploy.yml'
+
   workflow_dispatch:
 
 permissions:
@@ -19,9 +20,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Checkout repository
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # 2. Setup Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -29,29 +32,44 @@ jobs:
           cache: 'npm'
           cache-dependency-path: Frontend/CompanyAPIFrontend/CompanyAPIFrontendProject/package-lock.json
 
+      # 3. Install dependencies
       - name: Install Dependencies
         working-directory: Frontend/CompanyAPIFrontend/CompanyAPIFrontendProject
         run: npm ci
 
+      # 4. Build Angular application
       - name: Build Angular Project
         working-directory: Frontend/CompanyAPIFrontend/CompanyAPIFrontendProject
         run: npm run build -- --configuration production
 
+      # 5. Prepare deployment ZIP
       - name: Prepare Deployment Package
         working-directory: Frontend/CompanyAPIFrontend/CompanyAPIFrontendProject
         run: |
           mkdir -p deployment
-          cp -r dist/CompanyAPIFrontendProject/browser/. deployment/
-          cd deployment
-          zip -r ../../../../../../frontend.zip .
 
+          cp -r dist/CompanyAPIFrontendProject/browser/. deployment/
+
+          cd deployment
+
+          zip -r "$GITHUB_WORKSPACE/frontend.zip" .
+
+      # 6. Verify ZIP
+      - name: Verify Deployment Package
+        run: |
+          ls -lh frontend.zip
+          unzip -l frontend.zip | head -30
+
+      # 7. Azure Login using OIDC
       - name: Azure Login
         uses: azure/login@v2
         with:
+          auth-type: SERVICE_PRINCIPAL
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # 8. Configure Frontend App Service
       - name: Configure Frontend App Service
         run: |
           az webapp config set \
@@ -59,12 +77,14 @@ jobs:
             --name "${{ secrets.AZURE_FRONTEND_WEBAPP_NAME }}" \
             --startup-file "pm2 serve /home/site/wwwroot --no-daemon --spa"
 
+      # 9. Deploy Angular application
       - name: Deploy Frontend to Azure
         uses: azure/webapps-deploy@v3
         with:
           app-name: ${{ secrets.AZURE_FRONTEND_WEBAPP_NAME }}
           package: ./frontend.zip
 
+      # 10. Azure Logout
       - name: Azure Logout
         if: always()
         run: az logout
